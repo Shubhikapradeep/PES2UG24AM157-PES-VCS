@@ -10,6 +10,9 @@
 //   "100644 hello.txt\0" followed by 32 raw bytes of SHA-256
 
 #include "tree.h"
+#include "pes.h"
+#include "index.h"
+int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -129,9 +132,79 @@ int tree_serialize(const Tree *tree, void **data_out, size_t *len_out) {
 //   - object_write    : save that binary buffer to the store as OBJ_TREE
 //
 // Returns 0 on success, -1 on error.
+// Recursive helper: builds a tree for all entries under a given prefix
+// entries: the full index array, count: how many, prefix: current directory prefix e.g. "src/"
+static int write_tree_level(IndexEntry *entries, int count, const char *prefix, ObjectID *id_out) {
+    Tree tree;
+    tree.count = 0;
+
+    int i = 0;
+    while (i < count) {
+        const char *path = entries[i].path;
+        const char *rel;  // path relative to current prefix
+
+        // Strip the prefix to get relative path
+        if (prefix[0] == '\0') {
+            rel = path;
+        } else {
+            if (strncmp(path, prefix, strlen(prefix)) != 0) { i++; continue; }
+            rel = path + strlen(prefix);
+        }
+
+        char *slash = strchr(rel, '/');
+
+        if (!slash) {
+            // It's a file directly in this directory
+            TreeEntry *e = &tree.entries[tree.count++];
+            e->mode = entries[i].mode;
+            strncpy(e->name, rel, sizeof(e->name) - 1);
+            e->name[sizeof(e->name) - 1] = '\0';
+            memcpy(e->hash.hash, entries[i].hash.hash, HASH_SIZE);
+            i++;
+        } else {
+            // It's a file inside a subdirectory — get the subdir name
+            char subdir[256];
+            size_t subdir_len = slash - rel;
+            strncpy(subdir, rel, subdir_len);
+            subdir[subdir_len] = '\0';
+
+            // Build the full prefix for this subdir e.g. "src/"
+            char subprefix[512];
+            snprintf(subprefix, sizeof(subprefix), "%s%s/", prefix, subdir);
+
+            // Count how many entries belong to this subdir
+            int j = i;
+            while (j < count && strncmp(entries[j].path, subprefix, strlen(subprefix)) == 0)
+                j++;
+
+            // Recursively build the subtree
+            ObjectID subtree_id;
+            if (write_tree_level(entries + i, j - i, subprefix, &subtree_id) < 0)
+                return -1;
+
+            // Add the subtree as a directory entry
+            TreeEntry *e = &tree.entries[tree.count++];
+            e->mode = MODE_DIR;
+            strncpy(e->name, subdir, sizeof(e->name) - 1);
+            e->name[sizeof(e->name) - 1] = '\0';
+            memcpy(e->hash.hash, subtree_id.hash, HASH_SIZE);
+
+            i = j; // Skip all entries we just processed
+        }
+    }
+
+    // Serialize and write this tree to the object store
+    void *data;
+    size_t data_len;
+    if (tree_serialize(&tree, &data, &data_len) < 0) return -1;
+    int ret = object_write(OBJ_TREE, data, data_len, id_out);
+    free(data);
+    return ret;
+}
+
 int tree_from_index(ObjectID *id_out) {
-    // TODO: Implement recursive tree building
-    // (See Lab Appendix for logical steps)
-    (void)id_out;
-    return -1;
+    Index index;
+    if (index_load(&index) < 0) return -1;
+    if (index.count == 0) return -1;
+    return write_tree_level(index.entries, index.count, "", id_out);
 }
