@@ -194,8 +194,47 @@ int head_update(const ObjectID *new_commit) {
 //
 // Returns 0 on success, -1 on error.
 int commit_create(const char *message, ObjectID *commit_id_out) {
-    // TODO: Implement commit creation
-    // (See Lab Appendix for logical steps)
-    (void)message; (void)commit_id_out;
-    return -1;
+    Commit c;
+    memset(&c, 0, sizeof(c));
+
+    // 1. Build tree from staged index
+    if (tree_from_index(&c.tree) < 0) {
+        fprintf(stderr, "error: nothing to commit (empty index)\n");
+        return -1;
+    }
+
+    // 2. Read parent commit from HEAD (may not exist for first commit)
+    c.has_parent = (head_read(&c.parent) == 0) ? 1 : 0;
+
+    // 3. Fill author and timestamp
+    snprintf(c.author, sizeof(c.author), "%s", pes_author());
+    c.timestamp = (uint64_t)time(NULL);
+
+    // 4. Set message (ensure it ends with newline)
+    size_t msglen = strlen(message);
+    if (msglen > 0 && message[msglen - 1] == '\n') {
+        snprintf(c.message, sizeof(c.message), "%s", message);
+    } else {
+        snprintf(c.message, sizeof(c.message), "%s\n", message);
+    }
+
+    // 5. Serialize and write commit object
+    void *data;
+    size_t data_len;
+    if (commit_serialize(&c, &data, &data_len) < 0) return -1;
+
+    ObjectID commit_id;
+    int ret = object_write(OBJ_COMMIT, data, data_len, &commit_id);
+    free(data);
+    if (ret < 0) return -1;
+
+    // 6. Update HEAD to point to new commit
+    if (head_update(&commit_id) < 0) return -1;
+
+    if (commit_id_out) *commit_id_out = commit_id;
+
+    char hex[HASH_HEX_SIZE + 1];
+    hash_to_hex(&commit_id, hex);
+    printf("[main %.7s] %s\n", hex, message);
+    return 0;
 }
