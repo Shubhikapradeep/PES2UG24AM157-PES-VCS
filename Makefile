@@ -1,6 +1,6 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -O2 -I/opt/homebrew/opt/openssl@3/include
-LDFLAGS = -L/opt/homebrew/opt/openssl@3/lib -lcrypto
+LDFLAGS = -L/opt/homebrew/opt/openssl@3/lib -lcrypto -Wl,-stack_size,0x2000000
 
 # ─── Main binary ─────────────────────────────────────────────────────────────
 
